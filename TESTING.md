@@ -76,6 +76,25 @@ The module has no goroutines, timers, network or serial I/O. Its long-lived type
 | L14 Failure during construction | yes | `NewReader` and `NewWriter` acquire only memory. `TestSplitPropagatesErrors` and `TestSplitPartLimit` (`edit`): `Split` returns the error of every failing step and leaves the parts it opened to the caller, as its comment says |
 | L15, L16 Shutdown, Close racing reconnect | no | Nothing to shut down or reconnect |
 
+## Callback isolation matrix
+
+Rows C1 to C12 of the organisation's standards (`standards/concurrency.md`, policy 1.8, CONC-R01 and CONC-R02) test application code that a library runs under its locks or on goroutines it shares. This module has no such site: it starts no goroutine and has no lock, logger, hook, queue or execution reservation. Code the caller supplies runs only synchronously, on the caller's goroutine, with nothing of the module held: the caller's `io.Reader` and `io.Writer` under the readers and writers, the `capture.Reader` and `capture.Writer` values passed to `edit`, and the `edit.OpenFunc` and `edit.SplitOpenFunc` open functions (row L9 above).
+
+| Row | Reason it does not apply |
+|---|---|
+| C1 A callback blocks indefinitely | n/a: a stream, reader, writer or open function that blocks blocks only the call the caller made with it; no other operation waits for it |
+| C2 A callback re-enters the API that called it | n/a: no lock is held, so a re-entrant call waits for nothing; an open function that writes is row L9 |
+| C3 A callback calls another API of the library | n/a: no lock to order |
+| C4 A callback calls `Close` | n/a: `edit` has no `Close`; a `Close` of a reader or writer of this module from caller code is an ordinary call on the caller's goroutine (L1) |
+| C5 Every execution reservation is occupied | n/a: no execution reservation or budget |
+| C6 Timeouts repeat under sustained load | n/a: no timeout, goroutine, queue or reservation |
+| C7 A result arrives after its deadline, session end or `Close` | n/a: no deadline or session; a result is used by the call that obtained it, and a write after `Close` is an error (L1) |
+| C8 An observer or event consumer blocks or fails during a state change | n/a: no observer, event consumer or logger |
+| C9 A store commits and then fails or stops responding | n/a: the writers an `edit` open function returns write synchronously and report their error on the call; `Split` returns the error of every failing step and leaves the parts it opened to the caller (L14) |
+| C10 A callback panics or calls `runtime.Goexit` during a concurrent mutation | n/a: no lock and no state shared between goroutines; a panic propagates to the caller |
+| C11 Shutdown while a callback is abandoned | n/a: no shutdown and no worker |
+| C12 No callback is configured | n/a: nothing is configured that the module calls on a request path |
+
 ## When CI runs
 
 | Event | Workflow | What runs |
