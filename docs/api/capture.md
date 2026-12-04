@@ -19,7 +19,7 @@ const (
 )
 ```
 
-The default budget of the whole-capture operations (ReadAll, edit.Merge, mbcsv.WriteWide): about 16.8 million samples and 1 GiB.
+The default budget of the whole-capture operations (ReadAll, edit.Merge, mbcsv.WriteWide, and edit.Split for the request templates of its parts): about 16.8 million samples and 1 GiB.
 
 ```go
 const (

@@ -22,6 +22,16 @@ Split writes every sample of src to the part its SplitKey names, opened on first
 
 Every part stays open until src ends, and the parts are closed then, in the order of their keys. A capture splits into at most 4096 parts: Split returns an error for the sample that would need one more, without opening it. An mbcap writer holds no compressor between data blocks, so the open binary parts of a split hold one compressor at a time, not one each. On any error Split returns with the parts it opened still open (see the package comment).
 
+Split holds the request templates of its parts within the default capture.Budget: it is SplitBudget with the zero Budget.
+
+### func SplitBudget
+
+```go
+func SplitBudget(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc, b capture.Budget) (map[string]int, error)
+```
+
+SplitBudget splits as Split does, within b. A binary part keeps every distinct request of its samples as a template until it is closed, and again as the key of its last response while its data block is open, so a request that the samples of many parts share is held once or twice for each part: a small file can make a split hold far more than itself. SplitBudget counts each distinct request of each part twice, and each distinct request of src once, as capture.SampleCost plus its length, against b.MaxBytes; b.MaxSamples does not apply, since a split holds no samples. Before it writes a sample whose request would take the count beyond b, or opens a part for it, it returns an error wrapping capture.ErrBudget. Parts in a text encoding, which keep no templates, count the same.
+
 ### func SplitKey
 
 ```go

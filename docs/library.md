@@ -148,8 +148,9 @@ for {
 - Whole-capture operations have a memory budget. `ReadAll` stops with an error wrapping `capture.ErrBudget`
   before it holds more than 16 777 216 samples (`capture.DefaultMaxSamples`) or 1 GiB
   (`capture.DefaultMaxBytes`), counting 64 bytes (`capture.SampleCost`) plus the PDUs of each sample.
-  `edit.Merge` and `mbcsv.WriteWide` have the same default. To raise a limit or turn it off, pass a
-  `capture.Budget` to `capture.ReadAllBudget`, `edit.MergeBudget` or `mbcsv.WriteWideBudget`; a zero field
+  `edit.Merge` and `mbcsv.WriteWide` have the same default, and `edit.Split` counts the request templates
+  its parts hold against it. To raise a limit or turn it off, pass a
+  `capture.Budget` to `capture.ReadAllBudget`, `edit.MergeBudget`, `edit.SplitBudget` or `mbcsv.WriteWideBudget`; a zero field
   is its default and `capture.NoLimit` turns it off:
 
   ```go

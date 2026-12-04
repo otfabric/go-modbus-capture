@@ -212,12 +212,36 @@ const maxSplitParts = 4096
 // binary parts of a split hold one compressor at a time, not one each. On any
 // error Split returns with the parts it opened still open (see the package
 // comment).
+//
+// Split holds the request templates of its parts within the default
+// capture.Budget: it is SplitBudget with the zero Budget.
 func Split(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc) (map[string]int, error) {
+	return SplitBudget(src, by, provenance, open, capture.Budget{})
+}
+
+// SplitBudget splits as Split does, within b. A binary part keeps every
+// distinct request of its samples as a template until it is closed, and
+// again as the key of its last response while its data block is open, so a
+// request that the samples of many parts share is held once or twice for
+// each part: a small file can make a split hold far more than itself.
+// SplitBudget counts each distinct request of each part twice, and each
+// distinct request of src once, as capture.SampleCost plus its length,
+// against b.MaxBytes; b.MaxSamples does not apply, since a split holds no
+// samples. Before it writes a sample whose request would take the count
+// beyond b, or opens a part for it, it returns an error wrapping
+// capture.ErrBudget. Parts in a text encoding, which keep no templates,
+// count the same.
+func SplitBudget(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc, b capture.Budget) (map[string]int, error) {
 	type part struct {
-		w       capture.Writer
-		targets map[uint32]bool
-		streams map[uint32]bool
+		w        capture.Writer
+		targets  map[uint32]bool
+		streams  map[uint32]bool
+		requests map[uint32]bool // by their index in requests
 	}
+	// requests numbers the distinct requests of src, so that a part
+	// records the ones it holds without a copy of each.
+	requests := map[string]uint32{}
+	var held int64
 	parts := map[string]*part{}
 	counts := map[string]int{}
 	targets := map[uint32]capture.Target{}
@@ -243,10 +267,26 @@ func Split(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc
 			}
 			key := SplitKey(by, s.Target, s.ID, v.Function())
 			p := parts[key]
+			if p == nil && len(parts) >= maxSplitParts {
+				return counts, fmt.Errorf("edit: more than %d parts: split a selection of the capture (Filter), or by another key", maxSplitParts)
+			}
+			req, known := requests[string(v.Request)]
+			cost := int64(0)
+			if !known {
+				cost += capture.SampleCost + int64(len(v.Request))
+			}
+			if p == nil || !known || !p.requests[req] {
+				cost += 2 * (capture.SampleCost + int64(len(v.Request)))
+			}
+			if err := b.Check(0, held+cost); err != nil {
+				return counts, fmt.Errorf("edit: request templates of the parts of a split: %w", err)
+			}
+			held += cost
+			if !known {
+				req = uint32(len(requests))
+				requests[string(v.Request)] = req
+			}
 			if p == nil {
-				if len(parts) >= maxSplitParts {
-					return counts, fmt.Errorf("edit: more than %d parts: split a selection of the capture (Filter), or by another key", maxSplitParts)
-				}
 				step := provenance
 				if step != "" {
 					step += " (" + key + ")"
@@ -255,9 +295,10 @@ func Split(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc
 				if err != nil {
 					return counts, err
 				}
-				p = &part{w: w, targets: map[uint32]bool{}, streams: map[uint32]bool{}}
+				p = &part{w: w, targets: map[uint32]bool{}, streams: map[uint32]bool{}, requests: map[uint32]bool{}}
 				parts[key] = p
 			}
+			p.requests[req] = true
 			if !p.targets[s.Target] {
 				if err := p.w.WriteTarget(targets[s.Target]); err != nil {
 					return counts, err

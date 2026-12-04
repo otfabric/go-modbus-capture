@@ -41,7 +41,8 @@ Options for binary output, on every command that writes files:
 `cat`, `merge` and `convert` to wide CSV hold whole captures in memory, and memory follows the number of
 samples, not the size of the file: a binary file of 8 KiB can hold a million samples that take about
 320 MiB. These commands have a memory budget, the library's default, which they apply to every capture
-they hold together:
+they hold together. `split` counts the request templates of its parts against `--max-bytes` (see
+[split](#split)):
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -52,7 +53,7 @@ A command that needs more stops before it holds it, writes nothing, and exits wi
 
 ```
 $ mbcapctl merge -o site.mbcap big.mbcap
-mbcapctl merge: big.mbcap: capture: over the memory budget: more than 1073741824 bytes of samples
+mbcapctl merge: big.mbcap: capture: over the memory budget: more than 1073741824 bytes
 mbcapctl merge: the capture needs more memory than --max-samples=16777216 and --max-bytes=1GiB allow: raise them, or set them to none
 ```
 
@@ -191,7 +192,7 @@ mbcapctl merge -o site.mbcap inverter.mbcap meter.mbcap gateway.mbcap.jsonl
 ## split
 
 ```
-mbcapctl split --by target|stream|fc [--dir DIR] [--format F] IN
+mbcapctl split --by target|stream|fc [--dir DIR] [--format F] [--max-bytes SIZE] IN
 ```
 
 Writes one capture per target, per stream, or per function code, named after the input:
@@ -202,6 +203,12 @@ Every part is an open file until the input ends, so a capture splits into at mos
 targets or streams than that, `split` fails and writes nothing: `filter` a selection first, and split
 that. A binary part holds its open data block but no compressor: the parts share them, so a split holds
 one at a time.
+
+A part holds each distinct request of its samples, as a template and while its data block is open, so a
+request shared by many parts is held many times. `split` counts each distinct request of each part twice
+and each distinct request of the input once, as 64 bytes plus its length, against the
+[memory budget](#memory-budget) (`--max-bytes`, 1 GiB by default; `--max-samples` does not apply), and
+beyond it stops with exit code 3 and writes no part.
 
 ```bash
 mbcapctl split --by stream --dir parts capture.mbcap

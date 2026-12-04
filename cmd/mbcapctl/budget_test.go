@@ -35,7 +35,7 @@ func TestMemoryBudgetExitCode(t *testing.T) {
 		{[]string{"merge", "--max-bytes", "4MiB", "-o", out, in}, "--max-samples=16777216 and --max-bytes=4MiB allow"},
 		{[]string{"cat", "--max-samples", "1000", "-o", out, in, in}, "--max-samples=1000 and --max-bytes=1GiB allow"},
 		{[]string{"convert", "--max-samples", "1000", in, wide}, "more than 1000 samples"},
-		{[]string{"convert", "--max-bytes=3000KiB", in, wide}, "more than 3072000 bytes of samples"},
+		{[]string{"convert", "--max-bytes=3000KiB", in, wide}, "more than 3072000 bytes"},
 	} {
 		r := mbcapctl(t, tc.args...)
 		if r.code != exitBudget || !strings.Contains(r.stderr, "over the memory budget") || !strings.Contains(r.stderr, tc.want) {
@@ -112,5 +112,40 @@ func TestMemoryBudgetFlagValues(t *testing.T) {
 		if got := v.String(); got != want {
 			t.Errorf("%+v: %q, want %q", v, got, want)
 		}
+	}
+}
+
+// split counts the request templates of its parts against --max-bytes: a
+// file in which 64 streams share 200 requests of 253 bytes needs about 8 MiB,
+// so a budget of 1 MiB stops it with exit code 3 and no part written, and
+// the default splits it.
+func TestMemoryBudgetSplit(t *testing.T) {
+	dir := t.TempDir()
+	file, err := dense.Templates(64, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(dir, "shared.mbcap")
+	if err := os.WriteFile(in, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parts := filepath.Join(dir, "parts")
+	if err := os.Mkdir(parts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := mbcapctl(t, "split", "--by", "stream", "--max-bytes", "1MiB", "--dir", parts, in)
+	if r.code != exitBudget || !strings.Contains(r.stderr, "request templates") || !strings.Contains(r.stderr, "--max-bytes=1MiB") {
+		t.Fatalf("exit %d\n%s", r.code, r.stderr)
+	}
+	if entries, _ := os.ReadDir(parts); len(entries) != 0 {
+		t.Fatalf("%d files left in the parts directory", len(entries))
+	}
+	r = mustRun(t, "split", "--by", "stream", "--dir", parts, in)
+	if n := strings.Count(r.stdout, "\n"); n != 64 {
+		t.Fatalf("%d parts:\n%s", n, r.stdout)
+	}
+	if c := load(t, filepath.Join(parts, "shared.stream-1.mbcap")); len(c.Samples) != 200 ||
+		strings.Contains(c.Header.Tags[capture.TagProvenance], "max-") {
+		t.Fatalf("part 1: %d samples, provenance %q", len(c.Samples), c.Header.Tags[capture.TagProvenance])
 	}
 }

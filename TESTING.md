@@ -51,10 +51,10 @@ Every limit of [docs/FORMAT.md](docs/FORMAT.md) section 1 has a test at the limi
 | data blocks in a file (size of the index) | `mbcap`: `TestWriterIndexLimit`, `TestWriterIndexLimitSweep`, `TestIndexCountCheckedFirst` |
 | JSON Lines line | `jsonl`: `TestLineLimit` |
 | CSV row, fields in a row | `mbcsv`: `TestRecordLimit`, `TestColumnLimit` |
-| parts of a split | `edit`: `TestSplitPartLimit`, `TestSplitHoldsLittlePerClosedPart`, `TestSplitManyPartsWithinBudget` (4 096 open parts, each of which has compressed a data block, hold less than 16 KiB each), `TestSplitPartsMatchFilter` |
-| memory budget of the whole-capture operations | `capture`: `TestBudgetLimits`, `TestReadAllDefaultBudget`, `TestReadAllBudgetGrowth`, `TestReadAllBudgetOnADenseFile`; `edit`: `TestMergeBudget`, `TestMergeDefaultBudget`, `TestMergeDenseFile`; `mbcsv`: `TestWriteWideBudget`, `TestWriteWideHoldsLittlePerSample`; `cmd/mbcapctl`: `TestMemoryBudgetExitCode`, `TestMemoryBudgetFlags`, `TestMemoryBudgetFlagValues` |
+| parts of a split | `edit`: `TestSplitPartLimit`, `TestSplitHoldsLittlePerClosedPart`, `TestSplitManyPartsWithinBudget` (4 096 open parts, each of which has compressed a data block, hold less than 16 KiB each), `TestSplitPartsMatchFilter`, `TestSplitTemplatesWithinBudget` (4 096 streams sharing 200 requests of 253 bytes, about 1.5 MiB, split within a budget of 64 MiB), `TestSplitBudgetExact` |
+| memory budget of the whole-capture operations | `capture`: `TestBudgetLimits`, `TestReadAllDefaultBudget`, `TestReadAllBudgetGrowth`, `TestReadAllBudgetOnADenseFile`; `edit`: `TestMergeBudget`, `TestMergeDefaultBudget`, `TestMergeDenseFile`; `mbcsv`: `TestWriteWideBudget`, `TestWriteWideHoldsLittlePerSample`; `cmd/mbcapctl`: `TestMemoryBudgetExitCode`, `TestMemoryBudgetFlags`, `TestMemoryBudgetFlagValues`, `TestMemoryBudgetSplit` |
 
-The dense file of the budget tests (`internal/dense`) holds 1 048 576 samples in about 8 KiB. The tests that read it stop at a budget of a few MiB and measure what they allocate against that budget; the tests of the default budget use samples whose PDUs share one buffer, so that a capture counts for more than 1 GiB without taking it.
+The dense files of the budget tests (`internal/dense`): `File` holds 1 048 576 samples in about 8 KiB, `Templates` many streams that share long requests. The tests that read it stop at a budget of a few MiB and measure what they allocate against that budget; the tests of the default budget use samples whose PDUs share one buffer, so that a capture counts for more than 1 GiB without taking it.
 
 ## Ownership and contracts
 

@@ -9,7 +9,8 @@ import (
 )
 
 // The default budget of the whole-capture operations (ReadAll, edit.Merge,
-// mbcsv.WriteWide): about 16.8 million samples and 1 GiB.
+// mbcsv.WriteWide, and edit.Split for the request templates of its parts):
+// about 16.8 million samples and 1 GiB.
 const (
 	DefaultMaxSamples = 1 << 24
 	DefaultMaxBytes   = 1 << 30
@@ -68,7 +69,7 @@ func (b Budget) Check(samples, bytes int64) error {
 		return fmt.Errorf("%w: more than %d samples", ErrBudget, maxSamples)
 	}
 	if maxBytes != NoLimit && bytes > maxBytes {
-		return fmt.Errorf("%w: more than %d bytes of samples", ErrBudget, maxBytes)
+		return fmt.Errorf("%w: more than %d bytes", ErrBudget, maxBytes)
 	}
 	return nil
 }

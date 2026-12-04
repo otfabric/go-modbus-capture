@@ -95,7 +95,8 @@ func (r meteredReader) Next() (capture.Record, error) {
 }
 
 // budgetOpts are the flags that set the memory budget of the commands that
-// hold whole captures: cat, merge, and convert to wide-csv.
+// hold whole captures (cat, merge, and convert to wide-csv) and of split,
+// whose parts hold their request templates.
 var budgetOpts struct{ samples, bytes countFlag }
 
 func budgetFlags(fs *flag.FlagSet) {

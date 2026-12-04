@@ -80,6 +80,17 @@ or CSV row, 4 096 fields per CSV row and 65 536 samples per binary data block.
   hold one only while they compress a data block, so a split holds one at a
   time. A split into 4 096 parts of small blocks holds about 6 KiB a part. A
   closed part holds nothing.
+- A request that the samples of many parts share is held by each of those
+  parts: as a template, and as the key of its last response while the data
+  block is open. A file of 1.5 MiB in which 4 096 streams share 200 requests
+  of 253 bytes would make a split by stream hold several hundred MiB. Split
+  has the same memory budget: it counts each distinct request of each part
+  twice, and each distinct request of the input once, as 64 bytes plus its
+  length, against `MaxBytes` (1 GiB by default; `MaxSamples` does not apply),
+  and returns an error wrapping `capture.ErrBudget` before it writes the
+  sample that would exceed it. `edit.SplitBudget` takes another budget, and
+  `mbcapctl split` has `--max-bytes`. Parts in a text encoding, which keep no
+  templates, count the same.
 
 ## Verification
 

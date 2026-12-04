@@ -4,6 +4,7 @@ package edit
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/otfabric/go-modbus-capture/capture"
+	"github.com/otfabric/go-modbus-capture/internal/dense"
 	"github.com/otfabric/go-modbus-capture/mbcap"
 )
 
@@ -113,5 +115,86 @@ func TestSplitPartsMatchFilter(t *testing.T) {
 		if !bytes.Equal(parts[key].Bytes(), want.Bytes()) {
 			t.Fatalf("part %s differs from a filter of its stream", key)
 		}
+	}
+}
+
+// A file of about 1.5 MiB in which 4096 streams share 200 requests of
+// 253 bytes: split by stream, every part would hold every request as a
+// template, and in its open data block: several hundred MiB in all. Within a
+// budget of 64 MiB, the split stops with ErrBudget, holding no more than the
+// budget, the parts themselves and a data block of the reader.
+func TestSplitTemplatesWithinBudget(t *testing.T) {
+	const streams, requests = maxSplitParts, 200
+	file, err := dense.Templates(streams, requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file) > 4<<20 {
+		t.Fatalf("the file takes %d bytes", len(file))
+	}
+	const budget = 64 << 20
+	r, err := mbcap.NewReader(bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writers []capture.Writer
+	base := liveHeap()
+	_, err = SplitBudget(r, ByStream, "", func(_ string, h capture.Header) (capture.Writer, error) {
+		w, err := mbcap.NewWriter(io.Discard, h, nil)
+		writers = append(writers, w)
+		return w, err
+	}, capture.Budget{MaxBytes: budget})
+	now := liveHeap()
+	held := now - min(base, now)
+	runtime.KeepAlive(writers)
+	runtime.KeepAlive(r)
+	t.Logf("%d-byte file, %d parts: %d bytes held, err %v", len(file), len(writers), held, err)
+	if !errors.Is(err, capture.ErrBudget) || len(writers) != streams {
+		t.Fatalf("%d parts, err = %v, want ErrBudget", len(writers), err)
+	}
+	// The budget, the parts (TestSplitManyPartsWithinBudget) and one data
+	// block of the reader.
+	if limit := uint64(budget + streams*16<<10 + 32<<20); held > limit {
+		t.Fatalf("the split holds %d bytes, limit %d", held, limit)
+	}
+}
+
+// SplitBudget counts each distinct request of the input once, and of each
+// part twice, as capture.SampleCost plus its length: the exact budget splits, one byte
+// less is ErrBudget before the part is written to, and Split (the default
+// budget) and no limit split the same.
+func TestSplitBudgetExact(t *testing.T) {
+	const streams, requests = 16, 10
+	file, err := dense.Templates(streams, requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	per := int64(capture.SampleCost + capture.MaxPDULen)
+	need := requests*per + 2*streams*requests*per
+	split := func(b capture.Budget) (map[string]int, error) {
+		r, err := mbcap.NewReader(bytes.NewReader(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return SplitBudget(r, ByStream, "", func(_ string, h capture.Header) (capture.Writer, error) {
+			return mbcap.NewWriter(io.Discard, h, nil)
+		}, b)
+	}
+	for _, b := range []capture.Budget{{MaxBytes: need}, {}, {MaxBytes: capture.NoLimit}} {
+		if counts, err := split(b); err != nil || len(counts) != streams || counts["stream-1"] != requests {
+			t.Fatalf("%+v: %v, err %v", b, counts, err)
+		}
+	}
+	counts, err := split(capture.Budget{MaxBytes: need - 1})
+	if !errors.Is(err, capture.ErrBudget) {
+		t.Fatalf("one byte less: err = %v", err)
+	}
+	// The last sample is the one refused.
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	if total != streams*requests-1 {
+		t.Fatalf("one byte less: %d samples written", total)
 	}
 }
