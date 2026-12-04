@@ -40,16 +40,41 @@ type wideKey struct {
 //
 // The view cannot be read back: it drops request PDUs, other functions and
 // per-sample identity.
+//
+// WriteWide works within the default capture.Budget: it is WriteWideBudget
+// with the zero Budget.
 func WriteWide(w io.Writer, c *capture.Capture) (WideStats, error) {
+	return WriteWideBudget(w, c, capture.Budget{})
+}
+
+// What WriteWideBudget counts, besides c, for each FC01–04 sample in the view
+// and for each column.
+const (
+	wideUpdateCost = 16
+	wideColumnCost = 128
+)
+
+// WriteWideBudget writes the wide CSV view of c, as WriteWide does, within b.
+// It counts c, as capture.Capture.Cost counts it, and what the view holds
+// besides: 16 bytes for each FC01–04 sample and 128 bytes for each column.
+// When they do not fit b, it returns an error wrapping capture.ErrBudget
+// before it allocates for them, and before it writes anything.
+func WriteWideBudget(w io.Writer, c *capture.Capture, b capture.Budget) (WideStats, error) {
 	var st WideStats
+	samples, bytes := c.Cost()
+	if err := b.Check(samples, bytes); err != nil {
+		return st, fmt.Errorf("mbcsv: wide view: %w", err)
+	}
 	targetOf := make(map[uint32]uint32, len(c.Streams))
 	for _, s := range c.Streams {
 		targetOf[s.ID] = s.Target
 	}
+	// An update is a sample in the view, by its index in c. Its values are
+	// split again when its row is written, so that the view holds them once,
+	// in the cells.
 	type update struct {
-		at  capture.Ticks
-		key wideKey
-		av  capture.AddressValues
+		at capture.Ticks
+		i  int
 	}
 	var updates []update
 	cols := map[wideKey]int{}
@@ -65,10 +90,20 @@ func WriteWide(w io.Writer, c *capture.Capture) (WideStats, error) {
 			st.Skipped++
 			continue
 		}
-		k := wideKey{target: targetOf[s.Stream], fc: av.Function, addr: av.Start}
-		updates = append(updates, update{at: s.At, key: k, av: av})
+		target := targetOf[s.Stream]
+		added := 0
 		for j := range av.Values {
-			cols[wideKey{k.target, k.fc, av.Start + uint16(j)}] = 0
+			if _, ok := cols[wideKey{target, av.Function, av.Start + uint16(j)}]; !ok {
+				added++
+			}
+		}
+		bytes += wideUpdateCost + int64(added)*wideColumnCost
+		if err := b.Check(samples, bytes); err != nil {
+			return st, fmt.Errorf("mbcsv: wide view: %w", err)
+		}
+		updates = append(updates, update{at: s.At, i: i})
+		for j := range av.Values {
+			cols[wideKey{target, av.Function, av.Start + uint16(j)}] = 0
 		}
 	}
 	keys := make([]wideKey, 0, len(cols))
@@ -103,9 +138,10 @@ func WriteWide(w io.Writer, c *capture.Capture) (WideStats, error) {
 	for i := 0; i < len(updates); {
 		at := updates[i].at
 		for ; i < len(updates) && updates[i].at == at; i++ {
-			u := updates[i]
-			base := cols[u.key]
-			for j, v := range u.av.Values {
+			s := &c.Samples[updates[i].i]
+			av, _ := capture.SplitAddresses(s)
+			base := cols[wideKey{targetOf[s.Stream], av.Function, av.Start}]
+			for j, v := range av.Values {
 				cells[base+j] = strconv.FormatUint(uint64(v), 10)
 			}
 		}

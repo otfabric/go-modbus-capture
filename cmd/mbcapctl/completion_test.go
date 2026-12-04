@@ -95,7 +95,7 @@ func TestCompletionCoversTheCommandTable(t *testing.T) {
 // flag is added without saying what it takes: a fixed set (choiceVar), a
 // file or directory (pathVar, dirVar), or a free value listed here.
 func TestCompletionModel(t *testing.T) {
-	freeValues := map[string]bool{"block-samples": true, "from": true, "to": true, "target": true, "stream": true, "fc": true}
+	freeValues := map[string]bool{"block-samples": true, "max-samples": true, "max-bytes": true, "from": true, "to": true, "target": true, "stream": true, "fc": true}
 	byName := map[string]compCmd{}
 	for _, c := range completionModel() {
 		byName[c.name] = c

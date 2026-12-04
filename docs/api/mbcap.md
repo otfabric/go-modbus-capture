@@ -236,6 +236,8 @@ Writer writes an MBCAP file. It never seeks, so it can write to a pipe. Blocks a
 
 A Writer copies what it keeps of a record, so the caller may reuse or change a record's PDUs and tags once the call has returned. Close completes the file once: after it the Writer holds none of its buffers, and every later call returns an error. A Close that refuses its end leaves the Writer open. A Writer is not safe for concurrent use.
 
+Writers share their compressors: a Writer holds one, about 1 MiB, only while it compresses a data block. A program can keep many Writers open, as edit.Split does, without a compressor for each.
+
 #### func NewWriter
 
 ```go

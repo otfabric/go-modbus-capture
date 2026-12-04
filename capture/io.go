@@ -66,7 +66,8 @@ type Writer interface {
 
 // Capture is a whole capture in memory. It takes memory in proportion to the
 // number of samples and the size of their PDUs, whatever the size of the file
-// it was read from: a compressed binary file can be far smaller.
+// it was read from: a compressed binary file can be far smaller. ReadAll and
+// the other whole-capture operations hold one within a Budget.
 type Capture struct {
 	Header  Header
 	Targets []Target
@@ -75,29 +76,22 @@ type Capture struct {
 	End     End
 }
 
-// ReadAll reads every record of r.
+// ReadAll reads every record of r within the default Budget
+// (DefaultMaxSamples, DefaultMaxBytes): it is ReadAllBudget(r, Budget{}). It
+// returns what it read so far together with an error, which wraps ErrBudget
+// when the capture is larger than the budget. Use ReadAllBudget to raise the
+// budget or turn it off.
 func ReadAll(r Reader) (*Capture, error) {
-	c := &Capture{Header: r.Header()}
-	for {
-		rec, err := r.Next()
-		if err == io.EOF {
-			return c, nil
-		}
-		if err != nil {
-			return c, err
-		}
-		c.add(rec)
-	}
+	return ReadAllBudget(r, Budget{})
 }
 
+// add keeps a record other than a sample.
 func (c *Capture) add(rec Record) {
 	switch v := rec.(type) {
 	case Target:
 		c.Targets = append(c.Targets, v)
 	case Stream:
 		c.Streams = append(c.Streams, v)
-	case Sample:
-		c.Samples = append(c.Samples, v)
 	case End:
 		c.End = v
 	}

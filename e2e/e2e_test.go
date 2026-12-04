@@ -250,6 +250,9 @@ func TestFailuresLeaveNoOutput(t *testing.T) {
 	if _, _, code := ctl(t, "merge", testdata("example.mbcap")); code != 2 {
 		t.Errorf("merge without -o: exit %d, want 2", code)
 	}
+	if _, _, code := ctl(t, "merge", "--max-samples", "9", "-o", out, testdata("example.mbcap"), testdata("example.mbcap")); code != 3 {
+		t.Errorf("merge beyond the memory budget: exit %d, want 3", code)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,18 +54,112 @@ func (in *input) close() {
 	}
 }
 
-// readAll reads a whole capture file.
-func (e *env) readAll(path string) (*capture.Capture, error) {
+// readAll reads a whole capture file. The samples of every file read with
+// the same meter count together against its budget.
+func (e *env) readAll(path string, m *meter) (*capture.Capture, error) {
 	in, err := e.open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer in.close()
-	c, err := capture.ReadAll(in.r)
+	c, err := capture.ReadAllBudget(meteredReader{in.r, m}, m.b)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
+}
+
+// meter counts the samples that the captures of a command hold together.
+type meter struct {
+	b              capture.Budget
+	samples, bytes int64
+}
+
+// meteredReader counts the samples of a Reader with a meter, and returns
+// the error of the budget for the sample that would exceed it.
+type meteredReader struct {
+	capture.Reader
+	m *meter
+}
+
+func (r meteredReader) Next() (capture.Record, error) {
+	rec, err := r.Reader.Next()
+	if s, ok := rec.(capture.Sample); ok && err == nil {
+		samples, bytes := r.m.samples+1, r.m.bytes+s.Cost()
+		if err := r.m.b.Check(samples, bytes); err != nil {
+			return nil, err
+		}
+		r.m.samples, r.m.bytes = samples, bytes
+	}
+	return rec, err
+}
+
+// budgetOpts are the flags that set the memory budget of the commands that
+// hold whole captures (cat, merge, and convert to wide-csv) and of split,
+// whose parts hold their request templates.
+var budgetOpts struct{ samples, bytes countFlag }
+
+func budgetFlags(fs *flag.FlagSet) {
+	budgetOpts.samples = countFlag{v: capture.DefaultMaxSamples}
+	budgetOpts.bytes = countFlag{v: capture.DefaultMaxBytes, size: true}
+	fs.Var(&budgetOpts.samples, "max-samples", "the most samples the command holds in memory, or none")
+	fs.Var(&budgetOpts.bytes, "max-bytes", "the most bytes its samples take in memory (64 per sample and their PDUs), with a KiB, MiB, GiB or TiB suffix, or none")
+}
+
+// budget returns the memory budget the flags set.
+func budget() capture.Budget {
+	return capture.Budget{MaxSamples: budgetOpts.samples.v, MaxBytes: budgetOpts.bytes.v}
+}
+
+// countFlag is a positive number, or "none" for no limit; with size, it may
+// have a KiB, MiB, GiB or TiB suffix.
+type countFlag struct {
+	v    int64
+	size bool
+}
+
+var sizeUnits = []struct {
+	suffix string
+	shift  uint
+}{{"TiB", 40}, {"GiB", 30}, {"MiB", 20}, {"KiB", 10}}
+
+func (c *countFlag) String() string {
+	if c.v == capture.NoLimit {
+		return "none"
+	}
+	if c.size {
+		for _, u := range sizeUnits {
+			if c.v > 0 && c.v%(1<<u.shift) == 0 {
+				return strconv.FormatInt(c.v>>u.shift, 10) + u.suffix
+			}
+		}
+	}
+	return strconv.FormatInt(c.v, 10)
+}
+
+func (c *countFlag) Set(s string) error {
+	if s == "none" {
+		c.v = capture.NoLimit
+		return nil
+	}
+	digits, shift := s, uint(0)
+	if c.size {
+		for _, u := range sizeUnits {
+			if d, ok := strings.CutSuffix(s, u.suffix); ok {
+				digits, shift = d, u.shift
+				break
+			}
+		}
+	}
+	v, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || v <= 0 || v > math.MaxInt64>>shift {
+		if c.size {
+			return fmt.Errorf("%q is not a positive size (such as 2GiB) or none", s)
+		}
+		return fmt.Errorf("%q is not a positive number or none", s)
+	}
+	c.v = v << shift
+	return nil
 }
 
 // output is a file being written. It is written to a temporary file next to

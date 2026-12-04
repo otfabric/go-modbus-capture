@@ -1,5 +1,47 @@
 # go-modbus-capture Releases
 
+## v0.3.0
+
+**Date:** 2026-12-04
+**Previous release:** v0.2.2
+
+### Summary
+
+Whole-capture operations have a memory budget. A binary file stores repeated samples in a few bytes, so a file of 8 KiB can hold a million samples that take about 320 MiB once read; `capture.ReadAll`, `edit.Merge`, `mbcsv.WriteWide` and the `mbcapctl` commands built on them now stop at a budget instead of holding whatever the file describes. `edit.Split` no longer keeps a compressor in every part, and counts the request templates its parts hold against the same budget.
+
+### Breaking
+
+- **Default memory budget:** `capture.ReadAll`, `edit.Merge` and `mbcsv.WriteWide` hold at most 16 777 216 samples (`capture.DefaultMaxSamples`) and 1 GiB of samples (`capture.DefaultMaxBytes`), where a sample counts for 64 bytes (`capture.SampleCost`) plus its request and response PDUs. A capture beyond either limit is an error wrapping the new `capture.ErrBudget`, returned before the operation holds it; `ReadAll` returns the samples read before the one that would exceed the budget. `Merge` counts its inputs and 64 bytes per merged sample; `WriteWide` counts its capture, 16 bytes per FC01–04 sample and 128 bytes per column of the view. v0.2.2 had no limit. To restore it, call `capture.ReadAllBudget`, `edit.MergeBudget` or `mbcsv.WriteWideBudget` with `capture.Budget{MaxSamples: capture.NoLimit, MaxBytes: capture.NoLimit}`, or raise one limit and keep the other default (a zero field is its default).
+- **`edit.Split` budget:** a binary part keeps each distinct request of its samples as a template, and as a key while its data block is open, so a request shared by many parts is held many times: a file of 1.5 MiB in which 4 096 streams share 200 requests of 253 bytes made v0.2.2 hold several hundred MiB. `Split` now counts each distinct request of each part twice, and each distinct request of the input once, as 64 bytes plus its length, against `MaxBytes` (1 GiB by default), and returns an error wrapping `capture.ErrBudget` before it writes the sample that would exceed it. To restore v0.2.2, call `edit.SplitBudget` with `capture.Budget{MaxBytes: capture.NoLimit}`. The parts of a split that fits are byte for byte as before.
+- **`mbcapctl cat`, `merge` and `convert` to wide CSV** apply the same default to every capture they hold together, and exit with the new code 3 when a capture needs more: `mbcapctl merge: big.mbcap: capture: over the memory budget: more than 1073741824 bytes`, followed by the flags that raise it. `--max-samples N|none` and `--max-bytes SIZE|none` (`KiB`, `MiB`, `GiB` or `TiB`) raise the budget or turn it off; `--max-samples none --max-bytes none` restores v0.2.2. `mbcapctl split` counts the templates of its parts against `--max-bytes` the same way, exits with 3 beyond it and writes no part; `--max-bytes none` restores v0.2.2. The flags do not go into the `provenance` tag.
+- **Consumer note:** this module is v0, and this minor release changes behaviour without changing a signature. A program that loads captures of more than about 16.8 million samples or 1 GiB with `ReadAll`, `Merge` or `WriteWide`, or splits a capture whose parts share requests beyond 1 GiB of templates, or a script that runs `mbcapctl cat`, `merge`, `split` or `convert` to wide CSV on such captures, must pass a larger budget or the flags above. Code that tests a non-zero `mbcapctl` exit code for failure needs no change; code that expects exactly 1 must accept 3.
+
+### Added
+
+- `capture.Budget` with `Limits` and `Check`, `capture.ReadAllBudget`, `capture.ErrBudget`, `capture.DefaultMaxSamples`, `capture.DefaultMaxBytes`, `capture.NoLimit`, `capture.SampleCost`, `capture.Sample.Cost` and `capture.Capture.Cost`.
+- `edit.MergeBudget`, `edit.SplitBudget` and `mbcsv.WriteWideBudget`.
+- `mbcapctl cat`, `merge`, `split` and `convert`: `--max-samples` and `--max-bytes` (`split`: `--max-bytes` applies).
+
+### Changed
+
+- **`mbcap` writers share their compressors.** A writer holds a compressor (about 1 MiB) only while it compresses a data block, so `edit.Split` and `mbcapctl split`, which keep up to 4 096 binary parts open, hold one compressor at a time instead of one per part: a split into 4 096 parts of small blocks holds about 6 KiB a part instead of about 1 MiB. The bytes written are the same as before.
+- **`mbcsv.WriteWide`** keeps an index to each FC01–04 sample instead of its decoded values, which took up to 4 000 bytes for a sample of 2 000 coils; it decodes a sample again when it writes the sample's row. The CSV written is the same.
+- **`ReadAll`** grows its array of samples by about a quarter at a time and never beyond the samples the budget allows; `Merge` allocates the merged samples once.
+- LIMITATIONS.md ("Memory"), SECURITY.md, ERRORS.md, docs/cli.md and docs/library.md describe the budget.
+
+### Tests
+
+- A dense binary file (`internal/dense`): about 8 KiB for 1 048 576 samples; and a file of about 1.5 MiB in which 4 096 streams share 200 requests of 253 bytes. Split by stream within a budget of 64 MiB, it stops with `ErrBudget` holding about 108 MiB, parts and the reader's data block included; `SplitBudget` is exact to one byte, and `Split`, the exact budget and no limit split the same. `ReadAllBudget` and `MergeBudget` stop at their budget with `ErrBudget` and allocate in proportion to the budget, not to the capture; `ReadAll` and `Merge` stop at the default budget (with samples whose PDUs share one buffer, so the test stays cheap); the budget is exact to one sample and one byte, and a raised or disabled budget reads and merges everything.
+- A split into 4 096 binary parts, each of which has compressed a data block, holds less than 16 KiB a part; the parts of a split are byte for byte what a filter of each part writes.
+- `WriteWideBudget` refuses one byte too few before it writes anything, and the wide view holds a few bytes per sample.
+- `mbcapctl` exits with 3 and names the flags for `cat`, `merge`, `split` and `convert` to wide CSV beyond the budget, the flags raise and disable it and stay out of the provenance, and bad flag values are usage errors; `e2e` checks the exit code of the built binary.
+
+### Compatibility
+
+No exported identifier is removed or changed. The behaviour changes are those under "Breaking". Files read and written are unchanged.
+
+---
+
 ## v0.2.2
 
 **Date:** 2026-11-14
