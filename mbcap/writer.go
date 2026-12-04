@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 
 	"github.com/otfabric/go-modbus-capture/capture"
 )
@@ -54,6 +55,10 @@ type Options struct {
 // the file once: after it the Writer holds none of its buffers, and every
 // later call returns an error. A Close that refuses its end leaves the Writer
 // open. A Writer is not safe for concurrent use.
+//
+// Writers share their compressors: a Writer holds one, about 1 MiB, only
+// while it compresses a data block. A program can keep many Writers open, as
+// edit.Split does, without a compressor for each.
 type Writer struct {
 	w      *bufio.Writer
 	off    uint64 // offset of the next byte written
@@ -67,17 +72,15 @@ type Writer struct {
 	scratch   []byte
 
 	// The open data block.
-	body     enc
-	count    int
-	baseAt   capture.Ticks
-	prevAt   capture.Ticks
-	minAt    capture.Ticks
-	maxAt    capture.Ticks
-	prev     map[string][]byte
-	inBlock  map[uint32]struct{}
-	index    []blockInfo
-	deflater *flate.Writer
-	deflated bytes.Buffer
+	body    enc
+	count   int
+	baseAt  capture.Ticks
+	prevAt  capture.Ticks
+	minAt   capture.Ticks
+	maxAt   capture.Ticks
+	prev    map[string][]byte
+	inBlock map[uint32]struct{}
+	index   []blockInfo
 
 	// The size of the index so far: indexLen is the bytes of the entries of
 	// the blocks written, blockStreams those of the stream ids of the open
@@ -375,23 +378,23 @@ func (w *Writer) endBlock() {
 	body.uvarint(uint64(w.count))
 	body.b = append(body.b, w.body.b...)
 
-	codec, data := uint8(codecNone), body.b
-	if w.opts.Compression == Deflate {
-		if w.deflater == nil {
-			w.deflater, _ = flate.NewWriter(&w.deflated, flate.DefaultCompression)
-		}
-		w.deflated.Reset()
-		w.deflater.Reset(&w.deflated)
-		_, _ = w.deflater.Write(body.b)
-		_ = w.deflater.Close()
-		if w.deflated.Len() < len(body.b) {
-			codec, data = codecDeflate, w.deflated.Bytes()
-		}
-	}
 	var e enc
-	e.u8(codec)
-	e.uvarint(uint64(len(body.b)))
-	e.b = append(e.b, data...)
+	if w.opts.Compression == Deflate {
+		d := getDeflater()
+		_, _ = d.fw.Write(body.b)
+		_ = d.fw.Close()
+		if d.out.Len() < len(body.b) {
+			e.u8(codecDeflate)
+			e.uvarint(uint64(len(body.b)))
+			e.b = append(e.b, d.out.Bytes()...)
+		}
+		putDeflater(d)
+	}
+	if len(e.b) == 0 {
+		e.u8(codecNone)
+		e.uvarint(uint64(len(body.b)))
+		e.b = append(e.b, body.b...)
+	}
 
 	streams := make([]uint32, 0, len(w.inBlock))
 	for s := range w.inBlock {
@@ -449,9 +452,36 @@ func (w *Writer) Close(end capture.End) error {
 	// A closed writer keeps none of its buffers: a caller may hold many.
 	w.w, w.scratch, w.body.b = nil, nil, nil
 	w.templates, w.prev, w.inBlock, w.index = nil, nil, nil, nil
-	w.deflater, w.deflated = nil, bytes.Buffer{}
 	return w.err
 }
+
+// A deflater compresses one data block. Its state takes about 1 MiB, so the
+// writers share deflaters instead of keeping one each: a writer holds one
+// only while it compresses a block, and a program with many open writers,
+// such as edit.Split, holds as many as it compresses blocks at once.
+type deflater struct {
+	fw  *flate.Writer
+	out bytes.Buffer
+}
+
+var deflaters = sync.Pool{New: func() any {
+	d := &deflater{}
+	d.fw, _ = flate.NewWriter(&d.out, flate.DefaultCompression)
+	return d
+}}
+
+// getDeflater returns a deflater that writes to its empty out buffer. Reset
+// makes it equal to a new one, so a block compresses to the same bytes
+// whichever deflater it gets.
+func getDeflater() *deflater {
+	d := deflaters.Get().(*deflater)
+	d.out.Reset()
+	d.fw.Reset(&d.out)
+	return d
+}
+
+// putDeflater returns d to the pool, which the garbage collector empties.
+func putDeflater(d *deflater) { deflaters.Put(d) }
 
 func encodeIndex(end capture.End, blocks []blockInfo) []byte {
 	var e enc

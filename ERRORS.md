@@ -8,6 +8,7 @@ How to read a capture to the end: [docs/library.md](docs/library.md).
 |---|---|---|---|
 | `ErrTruncated` | `capture` | The input ended before the capture did: in a record or block, or a binary file without its index. Records returned before it are valid, and the capture has no recorded end. | Use what was read. `mbcap.Repair` rewrites a binary file. |
 | `ErrCorrupt` | `capture` | From a reader: not a valid encoding, a checksum mismatch, a value beyond a limit of the format, or records that break the model's invariants. From a writer: a record it does not write, because it breaks an invariant or a limit. | Reject the file. `mbcap.Repair` can salvage a binary file with damaged blocks. A writer stays usable: see below. |
+| `ErrBudget` | `capture` | A whole-capture operation (`ReadAll`, `edit.Merge`, `mbcsv.WriteWide` and their `Budget` forms) would hold more samples or bytes than its `capture.Budget` allows. It is returned before the operation holds them. | Work record by record with `Next`, or raise the budget (`capture.Budget`, `capture.NoLimit`) for a capture you trust. |
 | `ErrNoFooter` | `mbcap` | `ReadIndex` found no valid footer, as in a file cut short by a crash. | `mbcap.Repair` rewrites such a file. |
 
 `io.EOF` from a reader's `Next` means the capture ended normally.
@@ -24,5 +25,7 @@ How to read a capture to the end: [docs/library.md](docs/library.md).
 | A second `Close`, a write after `Close` | An error. |
 | `edit.Split` with more than 4 096 parts | A plain error for the sample that would need one more part; the parts opened so far are incomplete. |
 | Any `edit` operation that returns an error | The writers it opened are not closed: discard their output. |
+| `ReadAll`, `ReadAllBudget` with `ErrBudget` | The capture returned holds what was read before the sample that would exceed the budget. |
+| `edit.Merge`, `MergeBudget`, `mbcsv.WriteWide`, `WriteWideBudget` with `ErrBudget` | Nothing was opened or written. |
 
-`mbcapctl` exits with 0 on success, 1 on an error and 2 on a usage error.
+`mbcapctl` exits with 0 on success, 1 on an error, 2 on a usage error and 3 when a capture needs more memory than the budget of `--max-samples` and `--max-bytes` allows (`cat`, `merge`, `convert` to wide CSV).

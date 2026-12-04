@@ -20,7 +20,7 @@ func Split(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc
 
 Split writes every sample of src to the part its SplitKey names, opened on first use, with the definitions it needs. Each part keeps the header (plus provenance naming the part), the ids and the capture end of src. A target or stream without samples goes to no part. It returns the number of samples per part.
 
-Every part stays open until src ends, and the parts are closed then, in the order of their keys. A capture splits into at most 4096 parts: Split returns an error for the sample that would need one more, without opening it. On any error Split returns with the parts it opened still open (see the package comment).
+Every part stays open until src ends, and the parts are closed then, in the order of their keys. A capture splits into at most 4096 parts: Split returns an error for the sample that would need one more, without opening it. An mbcap writer holds no compressor between data blocks, so the open binary parts of a split hold one compressor at a time, not one each. On any error Split returns with the parts it opened still open (see the package comment).
 
 ### func SplitKey
 
@@ -147,6 +147,16 @@ func Merge(inputs []Input, mode MergeMode, provenance string, open OpenFunc) (St
 Merge combines captures into one. Times are rebased on the earliest wall-clock start, exactly: the result's tick is the greatest common divisor of every tick size and start offset (in nanoseconds). Targets and streams are renumbered from 1 in input order. The header keeps the producer and tags that all inputs share, records the input names in TagSource, is change-only when every input is, and records exceptions when any input does. The end is the latest rebased end when every input has one, and unknown otherwise. Alignment between inputs is only as good as the clocks of the hosts that recorded them.
 
 Merge does not change its inputs. The samples it writes share their PDUs with the inputs: it copies neither, and the writer gets them as they are. An input without a capture, or with a header that capture.CheckHeader refuses, is an error wrapping capture.ErrCorrupt.
+
+Merge holds the merged capture within the default capture.Budget: it is MergeBudget with the zero Budget.
+
+#### func MergeBudget
+
+```go
+func MergeBudget(inputs []Input, mode MergeMode, provenance string, open OpenFunc, b capture.Budget) (Stats, error)
+```
+
+MergeBudget merges as Merge does, within b. It counts what the merge holds: the inputs, as capture.Capture.Cost counts them, and the merged capture, whose samples share their PDUs with the inputs, at capture.SampleCost a sample. The samples counted are those of the merged capture. When they do not fit b, MergeBudget returns an error wrapping capture.ErrBudget before it allocates for the merged capture or calls open.
 
 #### func Trim
 

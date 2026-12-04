@@ -56,7 +56,7 @@ func runConvert(e *env, _ *flag.FlagSet, args []string) error {
 		return err
 	}
 	if f == format.WideCSV {
-		c, err := e.readAll(src)
+		c, err := e.readAll(src, &meter{b: budget()})
 		if err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func runConvert(e *env, _ *flag.FlagSet, args []string) error {
 		if err != nil {
 			return err
 		}
-		st, err := mbcsv.WriteWide(out.w, c)
+		st, err := mbcsv.WriteWideBudget(out.w, c, budget())
 		if err != nil {
 			out.abort()
 			return err
@@ -91,10 +91,16 @@ func runConvert(e *env, _ *flag.FlagSet, args []string) error {
 	return finish(capture.Copy(w, in.r))
 }
 
+func convertFlags(fs *flag.FlagSet) {
+	outputFlags(fs)
+	budgetFlags(fs)
+}
+
 var mergeOut string
 
 func mergeFlags(fs *flag.FlagSet) {
 	outputFlags(fs)
+	budgetFlags(fs)
 	mergeOut = ""
 	pathVar(fs, &mergeOut, "o", "", "output file (required)", captureExts...)
 }
@@ -111,9 +117,12 @@ func runMergeMode(e *env, args []string, mode edit.MergeMode) error {
 	if mergeOut == "" || len(args) == 0 {
 		return usageErr("need -o OUT and at least one input")
 	}
+	// The inputs count together against the budget, and the merge counts
+	// them with the merged capture.
+	m := &meter{b: budget()}
 	var inputs []edit.Input
 	for _, path := range args {
-		c, err := e.readAll(path)
+		c, err := e.readAll(path, m)
 		if err != nil {
 			return err
 		}
@@ -123,7 +132,7 @@ func runMergeMode(e *env, args []string, mode edit.MergeMode) error {
 	if err != nil {
 		return err
 	}
-	_, err = edit.Merge(inputs, mode, e.step, open)
+	_, err = edit.MergeBudget(inputs, mode, e.step, open, m.b)
 	return finish(err)
 }
 

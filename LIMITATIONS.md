@@ -51,15 +51,35 @@ or CSV row, 4 096 fields per CSV row and 65 536 samples per binary data block.
   samples, each with its own request and response PDU, which is about 40 MiB
   when every PDU has the largest size. The size of the block in the file says
   little about it: repeated responses take a few bytes there.
-- `capture.ReadAll` holds the whole capture, and so do `edit.Merge`,
+- Whole-capture operations have a memory budget. `capture.ReadAll`,
+  `edit.Merge` and `mbcsv.WriteWide` hold a whole capture, and so do
   `mbcapctl merge`, `mbcapctl cat` and `mbcapctl convert` to wide CSV: memory
   in proportion to the number of samples and the size of their PDUs, not to
-  the size of the file. Nothing limits it. The other operations and commands
-  work record by record.
+  the size of the file. A binary file of 8 KiB can hold a million samples
+  that take about 320 MiB once read. The budget bounds them: by default 16 777 216
+  samples (`capture.DefaultMaxSamples`) and 1 GiB (`capture.DefaultMaxBytes`),
+  where a sample counts for 64 bytes (`capture.SampleCost`) plus its PDUs.
+  The operation returns an error wrapping `capture.ErrBudget` before it holds
+  more. `capture.ReadAllBudget`, `edit.MergeBudget` and `mbcsv.WriteWideBudget`
+  take another `capture.Budget`, with a limit raised or turned off
+  (`capture.NoLimit`); `mbcapctl` has `--max-samples` and `--max-bytes`.
+- What the budget counts: `ReadAll` the capture it reads. `Merge` its inputs
+  and the merged capture, whose samples share their PDUs with the inputs (64
+  bytes a sample). `WriteWide` the capture and its view: 16 bytes for each
+  FC01–04 sample and 128 for each column. `mbcapctl` counts every capture a
+  command holds against one budget. Targets and streams are not counted: a
+  file stores each of them in full. Memory in use can exceed the budget by
+  what the reader and the runtime hold besides, such as one decoded data
+  block.
+- The other operations and commands work record by record.
 - `edit.Split` keeps every part open until the input ends: up to 4 096
-  writers, and in `mbcapctl split` as many open files. A binary part that
-  compresses holds about 1 MiB from its first data block until it is closed;
-  a closed part holds nothing.
+  writers, and in `mbcapctl split` as many open files. A binary part holds
+  its open data block (with the default options at most 256 samples or about
+  64 KiB), its request templates and a 4 KiB output buffer. It holds no
+  compressor: binary writers share their compressors (about 1 MiB each) and
+  hold one only while they compress a data block, so a split holds one at a
+  time. A split into 4 096 parts of small blocks holds about 6 KiB a part. A
+  closed part holds nothing.
 
 ## Verification
 

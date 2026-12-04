@@ -94,6 +94,16 @@ WriteWide writes the wide CSV view of c: one row per sample time of an FC01–04
 
 The view cannot be read back: it drops request PDUs, other functions and per-sample identity.
 
+WriteWide works within the default capture.Budget: it is WriteWideBudget with the zero Budget.
+
+#### func WriteWideBudget
+
+```go
+func WriteWideBudget(w io.Writer, c *capture.Capture, b capture.Budget) (WideStats, error)
+```
+
+WriteWideBudget writes the wide CSV view of c, as WriteWide does, within b. It counts c, as capture.Capture.Cost counts it, and what the view holds besides: 16 bytes for each FC01–04 sample and 128 bytes for each column. When they do not fit b, it returns an error wrapping capture.ErrBudget before it allocates for them, and before it writes anything.
+
 ### type Writer
 
 ```go

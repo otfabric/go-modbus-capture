@@ -25,7 +25,8 @@ macOS and Windows.
 - **Times** are offsets from the capture start: a Go duration (`90s`, `1m30s`, `250ms`) or an exact number
   of ticks with a `t` suffix (`1234t`).
 - **Function codes** are decimal, as in "FC43" (`--fc 3,4,43`), or hex with `0x` (`--fc 0x2b`).
-- **Exit codes**: 0 success, 1 failure (for example an invalid file), 2 usage error.
+- **Exit codes**: 0 success, 1 failure (for example an invalid file), 2 usage error, 3 over the memory
+  budget (see below).
 
 Options for binary output, on every command that writes files:
 
@@ -34,6 +35,29 @@ Options for binary output, on every command that writes files:
 | `--format` | from the extension | `mbcap`, `jsonl`, `csv` or `wide-csv` |
 | `--compression` | `deflate` | data block compression: `deflate` or `none` |
 | `--block-samples` | `256` | samples per data block (at most 65 536; a larger number is taken as 65 536) |
+
+### Memory budget
+
+`cat`, `merge` and `convert` to wide CSV hold whole captures in memory, and memory follows the number of
+samples, not the size of the file: a binary file of 8 KiB can hold a million samples that take about
+320 MiB. These commands have a memory budget, the library's default, which they apply to every capture
+they hold together:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--max-samples` | `16777216` | the most samples the command holds, or `none` |
+| `--max-bytes` | `1GiB` | the most bytes its samples take, counted as 64 bytes per sample plus its PDUs, with a `KiB`, `MiB`, `GiB` or `TiB` suffix, or `none` |
+
+A command that needs more stops before it holds it, writes nothing, and exits with 3:
+
+```
+$ mbcapctl merge -o site.mbcap big.mbcap
+mbcapctl merge: big.mbcap: capture: over the memory budget: more than 1073741824 bytes of samples
+mbcapctl merge: the capture needs more memory than --max-samples=16777216 and --max-bytes=1GiB allow: raise them, or set them to none
+```
+
+Raise the budget for a capture you know to be large (`--max-bytes 8GiB`). The flags do not go into the
+`provenance` tag. The other commands work record by record and have no budget.
 
 ## info
 
@@ -120,7 +144,7 @@ end          4000800        +4.0008s
 ## convert
 
 ```
-mbcapctl convert [--format F] [--compression C] [--block-samples N] IN OUT
+mbcapctl convert [--format F] [--compression C] [--block-samples N] [--max-samples N] [--max-bytes SIZE] IN OUT
 ```
 
 Converts between the lossless encodings, in any direction, or writes the wide CSV view.
@@ -138,12 +162,15 @@ mbcapctl convert capture.mbcap registers.wide.csv
 ```
 
 The wide view covers FC01–04; `convert` reports how many exception or malformed samples it left out.
+It holds the whole capture, within the [memory budget](#memory-budget), which also counts 16 bytes for
+each FC01–04 sample and 128 for each column of the view. The lossless conversions stream and have no
+budget.
 
 ## cat and merge
 
 ```
-mbcapctl cat   -o OUT IN...
-mbcapctl merge -o OUT IN...
+mbcapctl cat   [--max-samples N] [--max-bytes SIZE] -o OUT IN...
+mbcapctl merge [--max-samples N] [--max-bytes SIZE] -o OUT IN...
 ```
 
 Combine captures into one. Both rebase every input on the earliest wall-clock start (the output's tick
@@ -153,6 +180,9 @@ is chosen so that every time stays exact) and renumber targets and streams from 
 The output keeps the producer and header tags that all inputs share, lists the input file names in the
 `source` tag, is change-only only if every input is, and records exceptions if any input does. Its end is
 the latest input end, or unknown if any input has none.
+
+Both hold every input in memory, within the [memory budget](#memory-budget): the inputs count together,
+and the merged capture adds 64 bytes per sample.
 
 ```bash
 mbcapctl merge -o site.mbcap inverter.mbcap meter.mbcap gateway.mbcap.jsonl
@@ -170,7 +200,8 @@ header and end; each holds only the definitions its samples need. Prints the fil
 
 Every part is an open file until the input ends, so a capture splits into at most 4 096 parts. With more
 targets or streams than that, `split` fails and writes nothing: `filter` a selection first, and split
-that.
+that. A binary part holds its open data block but no compressor: the parts share them, so a split holds
+one at a time.
 
 ```bash
 mbcapctl split --by stream --dir parts capture.mbcap

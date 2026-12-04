@@ -208,8 +208,10 @@ const maxSplitParts = 4096
 // Every part stays open until src ends, and the parts are closed then, in the
 // order of their keys. A capture splits into at most 4096 parts: Split
 // returns an error for the sample that would need one more, without opening
-// it. On any error Split returns with the parts it opened still open (see
-// the package comment).
+// it. An mbcap writer holds no compressor between data blocks, so the open
+// binary parts of a split hold one compressor at a time, not one each. On any
+// error Split returns with the parts it opened still open (see the package
+// comment).
 func Split(src capture.Reader, by SplitBy, provenance string, open SplitOpenFunc) (map[string]int, error) {
 	type part struct {
 		w       capture.Writer
@@ -318,11 +320,25 @@ const (
 // with the inputs: it copies neither, and the writer gets them as they are.
 // An input without a capture, or with a header that capture.CheckHeader
 // refuses, is an error wrapping capture.ErrCorrupt.
+//
+// Merge holds the merged capture within the default capture.Budget: it is
+// MergeBudget with the zero Budget.
 func Merge(inputs []Input, mode MergeMode, provenance string, open OpenFunc) (Stats, error) {
+	return MergeBudget(inputs, mode, provenance, open, capture.Budget{})
+}
+
+// MergeBudget merges as Merge does, within b. It counts what the merge holds:
+// the inputs, as capture.Capture.Cost counts them, and the merged capture,
+// whose samples share their PDUs with the inputs, at capture.SampleCost a
+// sample. The samples counted are those of the merged capture. When they do
+// not fit b, MergeBudget returns an error wrapping capture.ErrBudget before it
+// allocates for the merged capture or calls open.
+func MergeBudget(inputs []Input, mode MergeMode, provenance string, open OpenFunc, b capture.Budget) (Stats, error) {
 	var st Stats
 	if len(inputs) == 0 {
 		return st, fmt.Errorf("edit: nothing to merge")
 	}
+	var samples, bytes int64
 	for i, in := range inputs {
 		if in.Capture == nil {
 			return st, fmt.Errorf("edit: input %d: %w: no capture", i, capture.ErrCorrupt)
@@ -330,6 +346,11 @@ func Merge(inputs []Input, mode MergeMode, provenance string, open OpenFunc) (St
 		if err := capture.CheckHeader(&in.Capture.Header); err != nil {
 			return st, fmt.Errorf("edit: input %d: %w", i, err)
 		}
+		n, cost := in.Capture.Cost()
+		samples, bytes = samples+n, bytes+cost+n*capture.SampleCost
+	}
+	if err := b.Check(samples, bytes); err != nil {
+		return st, fmt.Errorf("edit: merging: %w", err)
 	}
 	wallMin := inputs[0].Capture.Header.WallStart
 	for _, in := range inputs[1:] {
@@ -377,6 +398,7 @@ func Merge(inputs []Input, mode MergeMode, provenance string, open OpenFunc) (St
 
 	var out capture.Capture
 	out.Header = h
+	out.Samples = make([]capture.Sample, 0, samples)
 	endKnown := true
 	var end capture.Ticks
 	var nextTarget, nextStream uint32

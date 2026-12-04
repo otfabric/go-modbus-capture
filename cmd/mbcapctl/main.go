@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/otfabric/go-modbus-capture/capture"
 	"github.com/otfabric/go-modbus-capture/internal/buildinfo"
 )
 
@@ -34,6 +35,9 @@ const (
 	exitOK    = 0
 	exitError = 1
 	exitUsage = 2
+	// exitBudget: a capture needs more memory than the budget of
+	// --max-samples and --max-bytes allows.
+	exitBudget = 3
 )
 
 type command struct {
@@ -53,7 +57,7 @@ func commands() []*command {
 		{name: "stat", args: "FILE", summary: "Same as info", run: runInfo, flags: infoFlags},
 		{name: "verify", args: "FILE...", summary: "Check CRCs, structure and model invariants", run: runVerify},
 		{name: "dump", args: "FILE", summary: "List every record in human-readable form", run: runDump, flags: dumpFlags},
-		{name: "convert", args: "IN OUT", summary: "Convert between mbcap, jsonl and csv (lossless), or write a wide-csv view", run: runConvert, flags: outputFlags},
+		{name: "convert", args: "IN OUT", summary: "Convert between mbcap, jsonl and csv (lossless), or write a wide-csv view", run: runConvert, flags: convertFlags},
 		{name: "cat", args: "-o OUT IN...", summary: "Concatenate captures, rebased on their wall-clock starts", run: runCat, flags: mergeFlags},
 		{name: "merge", args: "-o OUT IN...", summary: "Merge captures, samples interleaved by wall-clock time", run: runMerge, flags: mergeFlags},
 		{name: "split", args: "--by target|stream|fc IN", summary: "Write one capture per target, stream or function code", run: runSplit, flags: splitFlags},
@@ -132,6 +136,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "mbcapctl %s: %v\n", cmd.name, strings.TrimPrefix(err.Error(), errUsage.Error()+": "))
 		fs.Usage()
 		return exitUsage
+	case errors.Is(err, capture.ErrBudget):
+		_, _ = fmt.Fprintf(stderr, "mbcapctl %s: %s\n", cmd.name, printable(err.Error()))
+		_, _ = fmt.Fprintf(stderr, "mbcapctl %s: the capture needs more memory than --max-samples=%s and --max-bytes=%s allow: raise them, or set them to none\n",
+			cmd.name, budgetOpts.samples.String(), budgetOpts.bytes.String())
+		return exitBudget
 	default:
 		// The error of a reader may quote strings of the file.
 		_, _ = fmt.Fprintf(stderr, "mbcapctl %s: %s\n", cmd.name, printable(err.Error()))
@@ -182,7 +191,10 @@ func hasFlags(fs *flag.FlagSet) bool {
 func provenanceStep(name string, fs *flag.FlagSet) string {
 	var parts []string
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "o" || f.Name == "output" {
+		// The output file and the memory budget do not change what is
+		// written.
+		switch f.Name {
+		case "o", "output", "max-samples", "max-bytes":
 			return
 		}
 		parts = append(parts, fmt.Sprintf("--%s=%s", f.Name, f.Value.String()))

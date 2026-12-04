@@ -14,6 +14,15 @@ The package does no I/O. Values are raw request and response PDUs; nothing is de
 
 ```go
 const (
+	DefaultMaxSamples = 1 << 24
+	DefaultMaxBytes   = 1 << 30
+)
+```
+
+The default budget of the whole-capture operations (ReadAll, edit.Merge, mbcsv.WriteWide): about 16.8 million samples and 1 GiB.
+
+```go
+const (
 	VersionMajor = 0
 	VersionMinor = 1
 )
@@ -78,7 +87,25 @@ const MaxPDULen = 253
 
 MaxPDULen is the largest Modbus PDU: 253 bytes (function code and data).
 
+```go
+const NoLimit = -1
+```
+
+NoLimit as a field of a Budget turns that limit off.
+
+```go
+const SampleCost = 64
+```
+
+SampleCost is what a sample counts for in a budget besides its PDUs: the size of a Sample in memory on a 64-bit platform.
+
 ## Variables
+
+```go
+var ErrBudget = errors.New("capture: over the memory budget")
+```
+
+ErrBudget is wrapped by the error of a whole-capture operation that would need more samples or bytes than its Budget allows. The operation returns it before it allocates for them.
 
 ```go
 var ErrCorrupt = errors.New("capture: corrupt")
@@ -188,6 +215,37 @@ func SplitAddresses(s *Sample) (AddressValues, bool)
 
 SplitAddresses splits the response of an FC01, 02, 03 or 04 sample into one value per requested address. It returns false for other functions, for exception responses, and for a response whose size does not match the request. Coil and discrete-input bits come least significant bit first: the LSB of the first data byte is the first requested address.
 
+### type Budget
+
+```go
+type Budget struct {
+	// MaxSamples is the most samples the operation holds.
+	MaxSamples int64
+	// MaxBytes is the most bytes the samples the operation holds count for.
+	MaxBytes int64
+}
+```
+
+Budget bounds what a whole-capture operation holds in memory: the number of samples, and the bytes they take, counted as SampleCost plus the length of the request and response PDUs of each sample (Sample.Cost). A file stores repeated samples in a few bytes, so a small file can hold a capture far larger than itself: the budget bounds the capture, not the file.
+
+A zero field takes its default (DefaultMaxSamples, DefaultMaxBytes), and NoLimit, or any negative value, turns that limit off. The zero Budget is the default.
+
+#### func (Budget) Check
+
+```go
+func (b Budget) Check(samples, bytes int64) error
+```
+
+Check returns nil when samples and bytes fit b, and otherwise an error wrapping ErrBudget that names the limit they exceed.
+
+#### func (Budget) Limits
+
+```go
+func (b Budget) Limits() (maxSamples, maxBytes int64)
+```
+
+Limits returns the limits of b with the defaults filled in; NoLimit stands for a limit that is off.
+
 ### type Capture
 
 ```go
@@ -200,7 +258,7 @@ type Capture struct {
 }
 ```
 
-Capture is a whole capture in memory. It takes memory in proportion to the number of samples and the size of their PDUs, whatever the size of the file it was read from: a compressed binary file can be far smaller.
+Capture is a whole capture in memory. It takes memory in proportion to the number of samples and the size of their PDUs, whatever the size of the file it was read from: a compressed binary file can be far smaller. ReadAll and the other whole-capture operations hold one within a Budget.
 
 #### func ReadAll
 
@@ -208,7 +266,23 @@ Capture is a whole capture in memory. It takes memory in proportion to the numbe
 func ReadAll(r Reader) (*Capture, error)
 ```
 
-ReadAll reads every record of r.
+ReadAll reads every record of r within the default Budget (DefaultMaxSamples, DefaultMaxBytes): it is ReadAllBudget(r, Budget{}). It returns what it read so far together with an error, which wraps ErrBudget when the capture is larger than the budget. Use ReadAllBudget to raise the budget or turn it off.
+
+#### func ReadAllBudget
+
+```go
+func ReadAllBudget(r Reader, b Budget) (*Capture, error)
+```
+
+ReadAllBudget reads every record of r, as ReadAll does, within b. Before it keeps a sample that would take the capture beyond b, it returns the capture read so far with an error wrapping ErrBudget. It grows the array of samples by about a quarter at a time, never beyond the samples b allows.
+
+#### func (Capture) Cost
+
+```go
+func (c *Capture) Cost() (samples, bytes int64)
+```
+
+Cost returns what c counts for in a Budget: its samples, and the sum of their costs (Sample.Cost). Targets and streams are not counted: a file stores each of them in full, so they take memory in proportion to the file.
 
 #### func (Capture) Validate
 
@@ -444,6 +518,14 @@ type Sample struct {
 ```
 
 Sample is one answered request: the request PDU as sent and the response PDU as received, at the time the response was received.
+
+#### func (Sample) Cost
+
+```go
+func (s *Sample) Cost() int64
+```
+
+Cost returns what s counts for in a Budget: SampleCost plus the length of its PDUs.
 
 #### func (Sample) Function
 

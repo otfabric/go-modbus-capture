@@ -145,6 +145,19 @@ for {
   end). It returns what it read so far together with the error. A loaded capture takes memory in proportion
   to its samples, whatever the size of the file: a compressed binary file can be far smaller. The loop above
   holds one data block at a time (at most 65 536 samples).
+- Whole-capture operations have a memory budget. `ReadAll` stops with an error wrapping `capture.ErrBudget`
+  before it holds more than 16 777 216 samples (`capture.DefaultMaxSamples`) or 1 GiB
+  (`capture.DefaultMaxBytes`), counting 64 bytes (`capture.SampleCost`) plus the PDUs of each sample.
+  `edit.Merge` and `mbcsv.WriteWide` have the same default. To raise a limit or turn it off, pass a
+  `capture.Budget` to `capture.ReadAllBudget`, `edit.MergeBudget` or `mbcsv.WriteWideBudget`; a zero field
+  is its default and `capture.NoLimit` turns it off:
+
+  ```go
+  c, err := capture.ReadAllBudget(r, capture.Budget{MaxSamples: 100 << 20, MaxBytes: 8 << 30})
+  if errors.Is(err, capture.ErrBudget) {
+  	// larger than 100 Mi samples or 8 GiB: stream it with Next instead
+  }
+  ```
 
 ## Errors
 
@@ -153,6 +166,7 @@ for {
 | `io.EOF` from `Next` | the capture ended normally | done |
 | wraps `capture.ErrTruncated` | the input ended early: inside a record or block, or a binary file without its index | use what was read; the end is unknown. `mbcap.Repair` rewrites a binary file |
 | wraps `capture.ErrCorrupt` | not a valid encoding, a checksum mismatch, or a record that breaks a rule | reject the file; `mbcap.Repair` can salvage a binary file with damaged blocks |
+| wraps `capture.ErrBudget` | a whole-capture operation would hold more than its `capture.Budget` | work record by record with `Next`, or raise the budget for a capture you trust |
 
 Error messages name the line (text encodings) or byte offset (binary) where the problem is.
 
