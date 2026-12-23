@@ -98,6 +98,8 @@ Rows C1 to C12 of the organisation's standards (`standards/concurrency.md`, poli
 | C11 Shutdown while a callback is abandoned | n/a: no shutdown and no worker |
 | C12 No callback is configured | n/a: nothing is configured that the module calls on a request path |
 
+Security-event capacity (OBS-R03, policy 1.11) has no mechanism to test: the module has no logger, metrics hook, observer or event queue. Malformed input and reached limits are returned as errors by the call that met them, so nothing admits, queues or drops an observation.
+
 ## When CI runs
 
 | Event | Workflow | What runs |

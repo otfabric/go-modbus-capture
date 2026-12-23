@@ -6,4 +6,4 @@ The library logs nothing, has no metrics hooks and no stats type: it runs inside
 |---|---|
 | Why a read failed, with the line (text encodings) or byte offset (binary) | the returned error ([ERRORS.md](ERRORS.md)) |
 | A capture that ended early | `capture.ErrTruncated`; records already returned are valid |
-| Exit status of `mbcapctl` | 0 success, 1 error, 2 usage error |
+| Exit status of `mbcapctl` | 0 success, 1 error, 2 usage error, 3 over the memory budget |
